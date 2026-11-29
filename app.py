@@ -87,6 +87,42 @@ def clean(name, data, partial=False):
     return out, None
 
 
+# ---------- CORS + health (needed so the Base44 frontend can call this API) ----------
+@app.after_request
+def cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+    return resp
+
+
+@app.get("/api")
+@app.get("/api/")
+@app.get("/api/health")
+def health():
+    return jsonify(status="ok", message="Campus Connect API running")
+
+
+@app.get("/api/students/<int:sid>")
+def student_profile(sid):
+    s = rows("SELECT * FROM students WHERE id=?", (sid,))
+    if not s:
+        return jsonify(error="Not found"), 404
+    s[0]["courses"] = rows("""SELECT e.id AS enrollment_id, c.id AS course_id, c.code, c.title, c.credits, c.instructor
+        FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.student_id=?""", (sid,))
+    return jsonify(s[0])
+
+
+@app.get("/api/courses/<int:cid>")
+def course_detail(cid):
+    c = rows(LIST_SQL["courses"].replace("ORDER BY", "WHERE c.id=? ORDER BY"), (cid,))
+    if not c:
+        return jsonify(error="Not found"), 404
+    c[0]["students"] = rows("""SELECT s.id, s.name, s.email FROM enrollments e
+        JOIN students s ON s.id=e.student_id WHERE e.course_id=?""", (cid,))
+    return jsonify(c[0])
+
+
 # ---------- Pages ----------
 @app.route("/")
 def index():
@@ -124,7 +160,11 @@ def stats():
 def list_items(name):
     if name not in RES:
         abort(404)
-    return jsonify(rows(LIST_SQL[name]))
+    data = rows(LIST_SQL[name])
+    q = request.args.get("q", "").lower().strip()
+    if q:
+        data = [r for r in data if q in str(r).lower() or q == str(r["id"])]
+    return jsonify(data)
 
 
 @app.post("/api/<name>")
@@ -213,4 +253,4 @@ def nf(_):
 
 init_db()
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=True)
